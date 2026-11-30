@@ -8,6 +8,7 @@ import {
   Platform,
   PermissionsAndroid,
   Linking,
+  AppState,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -23,6 +24,7 @@ import {
 import type { MapLibreEsriHandle } from '../map/MapLibreEsri.native';
 import {
   startBackgroundTrack,
+  restartBackgroundTrack,
   stopBackgroundTrack,
   watchScreenPosition,
   watchForegroundTrack,
@@ -30,6 +32,10 @@ import {
 } from '../../services/backgroundTrack';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { readLiveSession } from '../../services/liveTrack';
+import { readDiag, noteRestart, noteScreenPoint, clearDiag } from '../../services/trackDiag';
+import { diagnoseGaps } from '../../utils/trackGaps';
+import { reportError } from '../../services/errorLog';
+import { MAX_ACCURACY_M } from '../../utils/fixFilter';
 import { elevationStats, paceMinPerKm, formatPace, formatGain } from '../../utils/trackStats';
 import {
   backgroundCapability,
@@ -62,6 +68,14 @@ export interface HikeTrail {
 }
 
 const KEEP_AWAKE_TAG = 'sliabh-hike';
+
+/**
+ * Sin un punto nuevo en este tiempo, con el GPS andando (llega una posición
+ * cada 5 s, ver backgroundTrack), el servicio de grabación está mudo.
+ */
+const SERVICE_SILENT_MS = 45_000;
+/** No reiniciar el servicio más seguido que esto: si no arranca, no arranca. */
+const RESTART_EVERY_MS = 120_000;
 
 /** Hikes recorded without picking a trail are filed under this id. */
 export const FREE_TRACK_ID = 'recorrido-libre';
@@ -118,6 +132,39 @@ interface HikeModeProps {
    * it stopped — same start time, same points — instead of starting a new one.
    */
   resume?: LiveSession | null;
+}
+
+/**
+ * Si el recorrido tiene cortes, se reporta como error con la causa probable,
+ * para que llegue el mail y se sepa en qué teléfono y con qué versión pasó.
+ * El mensaje es fijo (agrupa todos los casos); el detalle va en `stack`.
+ */
+function reportGaps(sessionId: string, points: Array<{ t: number }>, stoppedAt: number, screenOnly: boolean): void {
+  // En la web el navegador congela la página con la pantalla apagada y la
+  // propia pantalla ya avisa del hueco: no es una falla de la app.
+  if (Platform.OS === 'web') return;
+  try {
+    const diag = screenOnly ? null : readDiag(sessionId);
+    const result = diagnoseGaps(points, stoppedAt, diag);
+    if (!result) return;
+    const fmt = (ms: number) => new Date(ms).toISOString().slice(11, 19);
+    const detail = [
+      `causa=${result.cause}`,
+      `perdido=${result.lostMin} min de ${Math.round((stoppedAt - points[0].t) / 60_000)} min`,
+      `cortes=${result.gaps.map((g) => `${fmt(g.from)}-${fmt(g.to)} UTC`).join(', ')}`,
+      screenOnly ? 'modo=solo-pantalla (iPhone sin permiso Siempre)' : 'modo=servicio-de-fondo',
+      `plataforma=${Platform.OS} ${String(Platform.Version ?? '')}`,
+      `build=${BUILD_ID || 'web'}`,
+      diag
+        ? `posiciones=${diag.fixTimes.length} descartadas_por_precision=${diag.rejectedAccuracy} reinicios=${diag.restarts} puntos_de_pantalla=${diag.screenPoints}`
+        : '',
+    ].filter(Boolean).join('\n');
+    const err = new Error('Grabación con cortes de GPS');
+    err.stack = detail;
+    reportError(err, 'manual');
+  } catch {
+    // el diagnóstico nunca frena el guardado
+  }
 }
 
 export function HikeMode({ visible, trail, onClose, colors: C, t, resume }: HikeModeProps) {
@@ -215,6 +262,8 @@ export function HikeMode({ visible, trail, onClose, colors: C, t, resume }: Hike
     let mirrorId: ReturnType<typeof setInterval> | null = null;
     let stopDot: (() => void) | null = null;
     let lastDotAt = 0;
+    // Recién arrancado no hay nada que vigilar todavía.
+    let lastRestartAt = Date.now();
 
     if (Platform.OS === 'web') {
       if (typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -264,17 +313,47 @@ export function HikeMode({ visible, trail, onClose, colors: C, t, resume }: Hike
           return;
         }
         // The dot follows every fix; the track (below) only the good ones.
-        watchScreenPosition((lat, lon) => {
+        watchScreenPosition((lat, lon, live) => {
           if (cancelled) return;
           lastDotAt = Date.now();
           setUserPos({ lat, lon });
           setGpsProblem(null);
+          // Red de seguridad: si el servicio de fondo dejó de escribir pero
+          // la pantalla sí recibe posiciones buenas, la pantalla las guarda.
+          // Así fue el corte del 30/11: 2 minutos grabados de 40, con el
+          // punto azul moviéndose. Se lee la sesión del disco (la escribe el
+          // servicio) para no pisar lo que haya agregado.
+          if (!live || (typeof live.accuracy === 'number' && live.accuracy > MAX_ACCURACY_M)) return;
+          const stored = readLiveSession();
+          if (!stored || stored.status !== 'recording') return;
+          const lastT = stored.points.length ? stored.points[stored.points.length - 1].t : new Date(stored.startedAt).getTime();
+          if (live.t - lastT < SERVICE_SILENT_MS) return;
+          const point =
+            typeof live.alt === 'number' && Number.isFinite(live.alt)
+              ? { lat, lon, t: live.t, alt: live.alt }
+              : { lat, lon, t: live.t };
+          if (appendLivePoint(stored, point, live.accuracy)) noteScreenPoint(stored.id);
         }).then((stop) => {
           if (cancelled) stop();
           else stopDot = stop;
         });
         mirrorId = setInterval(() => {
           const stored = readLiveSession();
+          // Vigilante: con la app en pantalla, si el servicio no escribe hace
+          // rato, se lo vuelve a prender. `hasStartedLocationUpdatesAsync`
+          // puede decir que sí aunque el sistema haya matado el proceso, por
+          // eso se mira el último punto y no sólo esa respuesta.
+          if (stored && stored.status === 'recording' && AppState.currentState === 'active') {
+            const lastT = stored.points.length
+              ? stored.points[stored.points.length - 1].t
+              : new Date(stored.startedAt).getTime();
+            const silent = Date.now() - lastT > SERVICE_SILENT_MS + 15_000;
+            if (silent && Date.now() - lastRestartAt > RESTART_EVERY_MS) {
+              lastRestartAt = Date.now();
+              noteRestart(stored.id);
+              restartBackgroundTrack(trail?.name ?? null).catch(() => {});
+            }
+          }
           if (!stored || !stored.points.length) return;
           setPosHistory([...stored.points]);
           // With the screen off only the service gets fixes; on waking, show
@@ -346,6 +425,9 @@ export function HikeMode({ visible, trail, onClose, colors: C, t, resume }: Hike
   // there's no session or no connection the hike is queued locally and pushed
   // to the account later, so it still reaches the user's other devices.
   const handleStop = useCallback(async () => {
+    const stoppedSession = sessionRef.current ?? readLiveSession();
+    if (stoppedSession && posHistory.length >= 2) reportGaps(stoppedSession.id, posHistory, Date.now(), foregroundOnly);
+    clearDiag();
     if (posHistory.length < 2) {
       sessionRef.current = null;
       clearLiveSession();
@@ -377,7 +459,7 @@ export function HikeMode({ visible, trail, onClose, colors: C, t, resume }: Hike
       clearLiveSession();
       setStopping(false);
     }
-  }, [posHistory, distanceCovered, elapsed, trail]);
+  }, [posHistory, distanceCovered, elapsed, trail, foregroundOnly]);
 
   // In the app a new center rebuilds the map page, so it must not follow the
   // walker: the page itself moves to them on the first fix and pans after.

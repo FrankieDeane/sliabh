@@ -26,12 +26,20 @@ export const useTrackQueueStore = create<TrackQueueState>()(
     (set) => ({
       pending: [],
       enqueue: (track) => {
+        // La misma caminata (mismo recorrido, mismo inicio) se guarda una sola
+        // vez aunque se toque Guardar de nuevo: la versión nueva reemplaza a la
+        // vieja, que puede tener menos puntos.
         const entry: PendingTrack = {
           ...track,
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           queuedAt: new Date().toISOString(),
         };
-        set((s) => ({ pending: [...s.pending, entry] }));
+        set((s) => ({
+          pending: [
+            ...s.pending.filter((p) => !(p.trailId === track.trailId && p.startedAt === track.startedAt)),
+            entry,
+          ],
+        }));
         return entry;
       },
       remove: (id) => set((s) => ({ pending: s.pending.filter((p) => p.id !== id) })),
