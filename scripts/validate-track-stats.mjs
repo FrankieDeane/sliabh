@@ -13,6 +13,7 @@
  */
 import { elevationStats, paceMinPerKm, formatPace, smoothAltitudes } from '../src/utils/trackStats.ts';
 import { filterFix, metresBetween, MAX_GAP_MS } from '../src/utils/fixFilter.ts';
+import { findGaps, diagnoseGaps } from '../src/utils/trackGaps.ts';
 
 let checks = 0;
 let failures = 0;
@@ -177,6 +178,32 @@ console.log('\nwhich fixes become the track');
   let measured = 0;
   for (let i = 1; i < walked.length; i += 1) measured += metresBetween(walked[i - 1], walked[i]);
   near(Math.round(measured), 1000, 200, 'a kilometre walked still measures about a kilometre');
+}
+
+console.log('\nCortes de GPS');
+{
+  // El caso real del 30/11/2026: 11 puntos en 2 minutos, Detener a los 40.
+  const t0 = 1_796_036_412_215;
+  const pts = Array.from({ length: 11 }, (_, i) => ({ t: t0 + i * 12_000 }));
+  const stop = t0 + 2416 * 1000;
+  const gaps = findGaps(pts, stop);
+  check('un recorrido que se queda mudo hasta Detener es un corte', gaps.length === 1 && gaps[0].from === pts[10].t);
+  const steady = Array.from({ length: 200 }, (_, i) => ({ t: t0 + i * 15_000 }));
+  check('un punto cada 15 s (parado) no es un corte', findGaps(steady, steady[199].t + 5_000).length === 0);
+
+  // Ninguna posición después del minuto 2: el teléfono apagó el GPS.
+  const deadFixes = Array.from({ length: 24 }, (_, i) => t0 + i * 5_000);
+  const dead = diagnoseGaps(pts, stop, { fixTimes: deadFixes, rejectedAccuracy: 0 });
+  check('sin posiciones en el hueco: el teléfono cortó el GPS', dead?.cause === 'phone-stopped-gps', dead?.cause);
+  check('…y cuenta los minutos perdidos', dead?.lostMin === 38, String(dead?.lostMin));
+
+  // Posiciones cada 5 s todo el tiempo, pero imprecisas: señal débil.
+  const weakFixes = Array.from({ length: 480 }, (_, i) => t0 + i * 5_000);
+  const weak = diagnoseGaps(pts, stop, { fixTimes: weakFixes, rejectedAccuracy: 400 });
+  check('posiciones que llegan pero se descartan: señal débil', weak?.cause === 'weak-signal', weak?.cause);
+
+  check('sin diagnóstico la causa queda abierta', diagnoseGaps(pts, stop, null)?.cause === 'unknown');
+  check('sin cortes no hay nada que reportar', diagnoseGaps(steady, steady[199].t, null) === null);
 }
 
 console.log(`\n${failures === 0 ? 'PASS' : 'FAIL'} — ${checks - failures}/${checks} checks passed`);

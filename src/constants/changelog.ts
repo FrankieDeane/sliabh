@@ -20,6 +20,28 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-11-30',
+    date: '2026-11-30',
+    title: {
+      es: 'Grabación de caminatas más firme',
+      en: 'Steadier hike recording',
+    },
+    items: [
+      {
+        es: 'Si el teléfono corta el GPS con la pantalla apagada, al abrir la app la grabación se reactiva sola.',
+        en: 'If the phone cuts the GPS with the screen off, recording restarts by itself when you open the app.',
+      },
+      {
+        es: 'Mientras mirás el mapa, tu recorrido se sigue guardando aunque el GPS de fondo falle.',
+        en: 'While you look at the map, your track keeps saving even if the background GPS fails.',
+      },
+      {
+        es: 'Cada caminata se guarda una sola vez en tu cuenta (antes a veces aparecía repetida).',
+        en: 'Each hike is saved once to your account (it sometimes showed up twice before).',
+      },
+    ],
+  },
+  {
     id: '2026-10-31',
     date: '2026-10-31',
     title: {

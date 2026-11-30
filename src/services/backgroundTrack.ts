@@ -2,6 +2,8 @@ import { Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { readLiveSession, appendLivePoints } from './liveTrack';
+import { noteFixes } from './trackDiag';
+import { MAX_ACCURACY_M } from '../utils/fixFilter';
 
 /**
  * Recording that survives a locked screen — the thing a browser tab can never
@@ -33,10 +35,17 @@ export const HIKE_LOCATION_TASK = 'sliabh-hike-location';
  * finer than the 4 m movement filter the session applies anyway.
  */
 const ACCURACY = Location.Accuracy.High;
-/** How often to ask, at rest. */
+/** How often to ask. */
 const INTERVAL_MS = 5000;
-/** …and how far to move before a fix is worth the radio waking up. */
-const DISTANCE_M = 8;
+/**
+ * Sin mínimo de distancia, a propósito. Con 8 m el sistema no entregaba nada
+ * mientras el caminante estaba parado, y un descanso de 20 minutos quedaba
+ * igual que un GPS muerto: imposible saber, mirando el recorrido, si la app
+ * falló. El chip de GPS está prendido igual (precisión High); lo único que
+ * cambia es que llega una posición cada 5 s, y fixFilter ya convierte las de
+ * un caminante quieto en un punto cada 15 s sin sumar distancia.
+ */
+const DISTANCE_M = 0;
 
 /**
  * `defineTask` must run in the module's global scope, before the app finishes
@@ -61,6 +70,15 @@ if (!TaskManager.isTaskDefined(HIKE_LOCATION_TASK)) {
       await stopBackgroundTrack();
       return;
     }
+
+    // Para el diagnóstico de cortes: que el GPS habló, aunque nada pase el
+    // filtro. Sin esto un hueco en la línea no distingue "señal mala" de
+    // "el teléfono apagó el GPS".
+    noteFixes(
+      session.id,
+      locations.map((loc) => loc.timestamp || Date.now()),
+      locations.filter((loc) => typeof loc.coords.accuracy === 'number' && loc.coords.accuracy > MAX_ACCURACY_M).length,
+    );
 
     appendLivePoints(
       session,
@@ -183,13 +201,22 @@ export async function ensureLocationServices(): Promise<boolean> {
  * find you. This shows every fix as it comes, starting with the last known
  * one, and never writes to the track. Returns the function that stops it.
  */
-export async function watchScreenPosition(onFix: (lat: number, lon: number) => void): Promise<() => void> {
+export async function watchScreenPosition(
+  onFix: (lat: number, lon: number, live?: { alt: number | null; accuracy: number | null; t: number }) => void,
+): Promise<() => void> {
   try {
     const last = await Location.getLastKnownPositionAsync({ maxAge: 5 * 60_000 });
+    // La última conocida puede tener minutos: sólo mueve el punto azul, por
+    // eso va sin `live` y nunca llega al recorrido.
     if (last) onFix(last.coords.latitude, last.coords.longitude);
     const sub = await Location.watchPositionAsync(
       { accuracy: Location.Accuracy.High, timeInterval: 3000, distanceInterval: 2 },
-      (loc) => onFix(loc.coords.latitude, loc.coords.longitude),
+      (loc) =>
+        onFix(loc.coords.latitude, loc.coords.longitude, {
+          alt: loc.coords.altitude,
+          accuracy: loc.coords.accuracy,
+          t: loc.timestamp || Date.now(),
+        }),
     );
     return () => sub.remove();
   } catch {
@@ -215,6 +242,17 @@ export async function watchForegroundTrack(
   } catch {
     return () => {};
   }
+}
+
+/**
+ * Apaga y vuelve a prender el servicio de GPS. Para cuando el sistema dice que
+ * sigue corriendo pero hace rato que no entrega nada: pasa cuando el ahorro de
+ * batería del fabricante mata el proceso con la pantalla apagada, y al volver
+ * `hasStartedLocationUpdatesAsync` sigue diciendo que sí.
+ */
+export async function restartBackgroundTrack(trailName?: string | null): Promise<BackgroundStartResult> {
+  await stopBackgroundTrack();
+  return startBackgroundTrack(trailName);
 }
 
 export async function stopBackgroundTrack(): Promise<void> {

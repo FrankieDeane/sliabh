@@ -28,7 +28,9 @@ export async function ensureLocationServices(): Promise<boolean> {
 }
 
 /** The web page reads the position itself (HikeMode's watchPosition). */
-export async function watchScreenPosition(_onFix: (lat: number, lon: number) => void): Promise<() => void> {
+export async function watchScreenPosition(
+  _onFix: (lat: number, lon: number, live?: { alt: number | null; accuracy: number | null; t: number }) => void,
+): Promise<() => void> {
   return () => {};
 }
 
@@ -37,6 +39,10 @@ export async function watchForegroundTrack(
   _onFix: (lat: number, lon: number, alt: number | null, accuracy: number | null) => void,
 ): Promise<() => void> {
   return () => {};
+}
+
+export async function restartBackgroundTrack(_trailName?: string | null): Promise<BackgroundStartResult> {
+  return { started: false, reason: 'not-applicable' };
 }
 
 export async function isBackgroundTrackRunning(): Promise<boolean> {

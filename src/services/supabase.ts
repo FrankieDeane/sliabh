@@ -234,7 +234,27 @@ export interface TrackInput {
  * false` when there is no session or the insert fails — callers queue those
  * locally (see trackSync) instead of losing the hike.
  */
-export async function saveTrailTrack(opts: TrackInput, timeoutMs = 12_000): Promise<{ saved: boolean }> {
+/**
+ * Subidas en curso, por caminata. Al tocar Detener, recordTrack sube el
+ * recorrido y en el mismo segundo el vigilante de la cola (al volver la señal,
+ * al refrescar la sesión, cada minuto) puede intentar subir el mismo: los dos
+ * preguntaban "¿ya está?", los dos oían "no" y los dos lo insertaban. Así quedó
+ * una caminata del 18/10 cuatro veces en la cuenta. Ahora el segundo espera la
+ * respuesta del primero; el índice único de la base (migración
+ * 20261130_trail_tracks_unique) cubre lo que pase entre dispositivos.
+ */
+const inFlight = new Map<string, Promise<{ saved: boolean }>>();
+
+export function saveTrailTrack(opts: TrackInput, timeoutMs = 12_000): Promise<{ saved: boolean }> {
+  const key = `${opts.trailId}|${opts.startedAt}`;
+  const running = inFlight.get(key);
+  if (running) return running;
+  const job = saveTrailTrackOnce(opts, timeoutMs).finally(() => inFlight.delete(key));
+  inFlight.set(key, job);
+  return job;
+}
+
+async function saveTrailTrackOnce(opts: TrackInput, timeoutMs: number): Promise<{ saved: boolean }> {
   if (!isSupabaseConfigured()) return { saved: false };
   const userId = await currentUserId();
   if (!userId) return { saved: false };
@@ -266,7 +286,9 @@ export async function saveTrailTrack(opts: TrackInput, timeoutMs = 12_000): Prom
       }),
       timeoutMs,
     );
-    return { saved: !error };
+    // 23505 = ya existe (el índice único): otra subida ganó la carrera, la
+    // caminata está en la cuenta.
+    return { saved: !error || error.code === '23505' };
   } catch {
     return { saved: false }; // offline or timed out — the caller keeps it queued
   }

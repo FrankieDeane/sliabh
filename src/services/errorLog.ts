@@ -73,7 +73,9 @@ function writeQueue(items: ErrorReport[]): void {
 
 function context(): Pick<ErrorReport, 'route' | 'user_agent' | 'app_version' | 'online'> {
   const ctx: Pick<ErrorReport, 'route' | 'user_agent' | 'app_version' | 'online'> = {
-    app_version: process.env.EXPO_PUBLIC_APP_VERSION || undefined,
+    // En la app nativa, el número de build del APK (lo pone el workflow de
+    // Android): sin esto ningún reporte dice de qué versión vino.
+    app_version: process.env.EXPO_PUBLIC_APP_VERSION || process.env.EXPO_PUBLIC_BUILD_ID || undefined,
   };
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     try {
