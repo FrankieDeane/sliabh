@@ -11,7 +11,7 @@ import * as Updates from 'expo-updates';
 // Same page and version the website embeds on /mapas, so the app shows the
 // exact same general map: 3D terrain, trail clusters visible from all of
 // Argentina, trail lines, OSM circuits, provinces and parks.
-const PAGE = `${SITE}${PARKS_PAGE_PATH}?v=20260923a&ctx=mapas`;
+const PAGE = `${SITE}${PARKS_PAGE_PATH}?v=20261210a&ctx=mapas`;
 
 // Con una rayita de señal la página puede quedar cargando para siempre. Si en
 // este tiempo no terminó y hay una copia guardada, se abre la copia.

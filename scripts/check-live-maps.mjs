@@ -11,7 +11,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 
 const BASE = (process.argv[2] || process.env.SITE_URL || 'https://sliabh.com.ar').replace(/\/$/, '');
 const OUT = process.env.OUT_DIR || 'live-maps-report';
-const PAGES = ['/mapas', '/rutas'];
+const PAGES = (process.env.PAGES || '/mapas,/rutas').split(',');
 await mkdir(OUT, { recursive: true });
 
 const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
@@ -65,7 +65,9 @@ for (const path of PAGES) {
   // Las páginas pueden cargar el iframe recién al bajar o tocar: hacemos scroll.
   await page.waitForTimeout(4000);
   await page.mouse.wheel(0, 600);
-  let frame = null;
+  let frame = page.url().includes('parques.html') ? page.mainFrame() : null;
+  // En el celular, /rutas muestra el mapa recién al tocar "Mapa".
+  if (!frame) await page.getByText(/^(Mapa|Map)$/).first().click({ timeout: 3000 }).catch(() => {});
   for (let i = 0; i < 30 && !frame; i++) {
     frame = page.frames().find((f) => f.url().includes('parques.html'));
     if (!frame) await page.waitForTimeout(1000);
@@ -92,7 +94,12 @@ for (const path of PAGES) {
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   await page.screenshot({ path: `${OUT}/${path.slice(1)}-${profile.name}.png` });
 
-  const ok = info.iframe && info.maplibre && info.canvas && !info.fallbackVisible && tiles.ok > 0;
+  const fontErr = failed.filter((f) => f.startsWith('404') && f.includes('/font/'));
+  const wiki429 = failed.filter((f) => f.startsWith('429') && f.includes('wikipedia.org'));
+  const ok = info.iframe && info.maplibre && info.canvas && !info.fallbackVisible && tiles.ok > 0
+    && !fontErr.length && !wiki429.length;
+  if (fontErr.length) log(`letras del mapa: ${fontErr.length} fuentes no encontradas (no se ven los nombres)`);
+  if (wiki429.length) log(`fotos: Wikipedia rechazó ${wiki429.length} pedidos por exceso (429)`);
   if (!ok) failures++;
   log(`${ok ? '✓ OK' : '✗ FALLA'} (${secs}s)`);
   log('mapa: ' + JSON.stringify(info));

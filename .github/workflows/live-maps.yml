@@ -1,19 +1,31 @@
 name: live-maps
 
-# Revisa una vez por día que el mapa de sliabh.com.ar/mapas y /rutas cargue
-# de verdad en un navegador. Si falla, GitHub avisa por mail y queda la
-# captura de pantalla en los artefactos de la corrida.
+# Que el mapa de /mapas y /rutas cargue de verdad en un navegador (compu y
+# celular): mapa dibujado, tiles, letras de los nombres y fotos de Wikipedia.
+#  - Todos los días a las 8:00 (Argentina) contra sliabh.com.ar. Si falla,
+#    GitHub avisa por mail y quedan las capturas en los artefactos.
+#  - En cada PR, contra el build del propio PR (antes de publicar).
 on:
   schedule:
-    - cron: '0 11 * * *' # 8:00 en Argentina
+    - cron: '0 11 * * *'
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-3toauy]
+  pull_request:
+    paths:
+      - 'public/parques.html'
+      - 'app/(tabs)/mapas.tsx'
+      - 'app/(tabs)/rutas.tsx'
+      - 'src/utils/wikiImage.ts'
+      - 'src/components/trails/**'
+      - 'scripts/check-live-maps.mjs'
+      - '.github/workflows/live-maps.yml'
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      EXPO_PUBLIC_SUPABASE_URL: https://pfwazngwcvirdeyamvsd.supabase.co
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBmd2F6bmd3Y3ZpcmRleWFtdnNkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA5MzM3OTIsImV4cCI6MjA5NjUwOTc5Mn0.BYVJDsEESyEbZLwA-6W1-GDgYx4Q5ODmHrOeNwzJFD0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,8 +34,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Mapas y Rutas en el sitio publicado
-        run: node scripts/check-live-maps.mjs https://sliabh.com.ar
+
+      - name: Build del PR
+        if: github.event_name == 'pull_request'
+        run: |
+          npx expo export -p web
+          node scripts/serve-dist.mjs dist 4700 &
+          sleep 2
+          echo "SITE_URL=http://localhost:4700" >> "$GITHUB_ENV"
+
+      - name: Mapas y Rutas
+        run: node scripts/check-live-maps.mjs "${SITE_URL:-https://sliabh.com.ar}"
+
       - name: Resumen
         if: always()
         run: cat live-maps-report/resumen.md >> "$GITHUB_STEP_SUMMARY" || true
