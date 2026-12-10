@@ -27,8 +27,14 @@
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap">
+<link rel="preconnect" href="https://s3.amazonaws.com" crossorigin>
+<link rel="preconnect" href="https://services.arcgisonline.com" crossorigin>
+<!-- El JS del mapa empieza a bajar ya mismo, y las fuentes de Google no
+     frenan el primer pintado: se aplican cuando llegan. -->
+<link rel="preload" href="/vendor/maplibre-gl-4.7.1.js" as="script">
+<link rel="preload" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
 <link rel="stylesheet" href="/vendor/maplibre-gl-4.7.1.css">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"></noscript>
 <style>
   :root {
     color-scheme: dark;
@@ -482,12 +488,15 @@
     sl:  { n:'San Lorenzo–Puerto San Martín', c:[-60.73,-32.72], towns:[['San Lorenzo',-60.737,-32.745],['Puerto San Martín',-60.73,-32.717],['Capitán Bermúdez',-60.72,-32.822],['Fray Luis Beltrán',-60.728,-32.787],['Timbúes',-60.79,-32.67],['Rosario',-60.6393,-32.9468],['Ricardone',-60.781,-32.772],['Oliveros',-60.855,-32.574]] }
   };
 
+  // Relieve (dem): cada mosaico pesa ~100 KB. "bounds" limita la descarga a
+  // Argentina y la cordillera chilena; con la cámara inclinada MapLibre
+  // pedía también mosaicos del hemisferio norte y del Pacífico que no se ven.
   var map = new maplibregl.Map({
     container: 'map',
     style: {
       version: 8,
       sources: {
-        dem: { type:'raster-dem', tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize:256, encoding:'terrarium', maxzoom:13 },
+        dem: { type:'raster-dem', tiles:['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], tileSize:256, bounds:[-78,-57,-50,-19], encoding:'terrarium', maxzoom:13 },
         relief: { type:'raster', tiles:['https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize:256, maxzoom:18, attribution:'Imagen © Esri, Maxar, Earthstar Geographics' }
       },
       layers: [
@@ -538,7 +547,7 @@
     });
     showPoi(11, false);
     var intro = { center:[-64.5,-39.5], zoom: window.innerWidth < 700 ? 3.3 : 3.75, pitch: 58, bearing: -18 };
-    if (reduce) map.jumpTo(intro); else map.flyTo(Object.assign({ duration: 4200, essential: true }, intro));
+    if (reduce) map.jumpTo(intro); else map.flyTo(Object.assign({ duration: 2200, essential: true }, intro));
     hud([['VISTA','ARGENTINA 3D'], ['VIENTO DOMINANTE','OESTE → ESTE'], ['RELIEVE','×1,5']]);
     ready = true;
     if (pendingMode) { var pm = pendingMode; pendingMode = null; setMode(pm); }

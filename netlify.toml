@@ -62,6 +62,14 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "geolocation=(self), camera=(), microphone=(), payment=()"
 
+# Archivos de terceros con la versión en el nombre (MapLibre, jsPDF): nunca
+# cambian, así que el navegador los guarda un año y no los vuelve a pedir.
+# Los usan /parques.html y /supervivencia/zonas-seguras (MapLibre ~800 KB).
+[[headers]]
+  for = "/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
 # Static files Google (and other crawlers/tools) fetch directly and expect
 # as real XML/plain text — never as the app shell. Netlify is supposed to
 # prefer an existing file in the publish dir over a redirect rule even
