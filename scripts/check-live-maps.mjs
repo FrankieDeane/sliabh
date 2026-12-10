@@ -19,8 +19,25 @@ const lines = [];
 let failures = 0;
 const log = (s) => { console.log(s); lines.push(s); };
 
+const PROFILES = [
+  { name: 'compu', ctx: { viewport: { width: 1280, height: 900 }, locale: 'es-AR' } },
+  { name: 'celu', ctx: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, locale: 'es-AR',
+    userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36' } },
+];
+
+// Letras del mapa (nombres de parques y senderos): si el servidor de fuentes
+// no las tiene, el mapa se ve pero sin carteles.
+for (const stack of ['Open Sans Bold,Arial Unicode MS Bold', 'Open Sans Bold', 'Open Sans Semibold', 'Noto Sans Bold']) {
+  const r = await fetch(`https://demotiles.maplibre.org/font/${encodeURIComponent(stack)}/0-255.pbf`).catch(() => null);
+  log(`fuente demotiles "${stack}": ${r ? r.status : 'sin respuesta'}`);
+}
+const local = await fetch(`${BASE}/fonts/Open%20Sans%20Bold/0-255.pbf`).catch(() => null);
+log(`fuente propia /fonts/Open Sans Bold: ${local ? local.status + ' ' + local.headers.get('content-type') : 'sin respuesta'}`);
+
+for (const profile of PROFILES)
 for (const path of PAGES) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const context = await browser.newContext(profile.ctx);
+  const page = await context.newPage();
   const errors = [];
   const failed = [];
   const tiles = { ok: 0, bad: 0, hosts: new Set() };
@@ -36,7 +53,7 @@ for (const path of PAGES) {
     if (r.status() >= 400 && !/MapServer\/tile|terrarium/.test(u)) failed.push(`${r.status()} ${u.slice(0, 200)}`);
   });
 
-  log(`\n## ${BASE}${path}`);
+  log(`\n## ${BASE}${path} (${profile.name})`);
   const t0 = Date.now();
   let status = 0;
   try {
@@ -73,7 +90,7 @@ for (const path of PAGES) {
     }).catch((e) => ({ iframe: true, evalError: e.message }));
   }
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
-  await page.screenshot({ path: `${OUT}/${path.slice(1)}.png` });
+  await page.screenshot({ path: `${OUT}/${path.slice(1)}-${profile.name}.png` });
 
   const ok = info.iframe && info.maplibre && info.canvas && !info.fallbackVisible && tiles.ok > 0;
   if (!ok) failures++;
@@ -82,7 +99,7 @@ for (const path of PAGES) {
   log(`tiles: ${tiles.ok} ok, ${tiles.bad} con error, servidores: ${[...tiles.hosts].join(', ') || 'ninguno'}`);
   if (errors.length) log('errores de consola:\n  - ' + [...new Set(errors)].slice(0, 15).join('\n  - '));
   if (failed.length) log('pedidos fallidos:\n  - ' + [...new Set(failed)].slice(0, 20).join('\n  - '));
-  await page.close();
+  await context.close();
 }
 await browser.close();
 await writeFile(`${OUT}/resumen.md`, lines.join('\n') + '\n');
