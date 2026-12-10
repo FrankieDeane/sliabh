@@ -60,13 +60,14 @@ for (const path of PAGES) {
     } catch {}
     await page.waitForTimeout(15000);
     info = await frame.evaluate(() => {
-      const fb = document.querySelector('#map-fallback, .map-fallback, [data-map-fallback]');
+      const fb = document.getElementById('mapFallback');
       const c = document.querySelector('#map canvas');
       return {
         iframe: true,
         maplibre: typeof window.maplibregl !== 'undefined',
         canvas: !!c, canvasSize: c ? `${c.width}x${c.height}` : null,
-        fallbackVisible: !!(fb && fb.offsetParent !== null),
+        fallbackVisible: !!(fb && getComputedStyle(fb).display !== 'none'),
+        fallbackText: fb ? fb.innerText.slice(0, 200) : null,
         bodyText: document.body.innerText.slice(0, 200),
       };
     }).catch((e) => ({ iframe: true, evalError: e.message }));
