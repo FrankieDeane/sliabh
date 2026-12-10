@@ -1,0 +1,34 @@
+name: live-maps
+
+# Revisa una vez por día que el mapa de sliabh.com.ar/mapas y /rutas cargue
+# de verdad en un navegador. Si falla, GitHub avisa por mail y queda la
+# captura de pantalla en los artefactos de la corrida.
+on:
+  schedule:
+    - cron: '0 11 * * *' # 8:00 en Argentina
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-3toauy]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Mapas y Rutas en el sitio publicado
+        run: node scripts/check-live-maps.mjs https://sliabh.com.ar
+      - name: Resumen
+        if: always()
+        run: cat live-maps-report/resumen.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-maps-report
+          path: live-maps-report/
