@@ -10,6 +10,48 @@
 const cache = new Map<string, string | null>();
 const inflight = new Map<string, Promise<string | null>>();
 
+// Wikipedia corta con 429 ("demasiados pedidos") cuando una página como
+// /rutas pide decenas de fotos a la vez, y las tarjetas quedaban sin foto.
+// Por eso: pocos pedidos simultáneos, reintento con espera ante un 429, y lo
+// encontrado se guarda en el navegador para no volver a pedirlo.
+const MAX_PARALLEL = 2;
+let running = 0;
+const waiting: Array<() => void> = [];
+async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (running >= MAX_PARALLEL) await new Promise<void>((r) => waiting.push(r));
+  running++;
+  try { return await fn(); } finally {
+    running--;
+    waiting.shift()?.();
+  }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const STORE_KEY = 'sliabh.wikiImage.v1';
+const FOUND_TTL = 30 * 24 * 3600 * 1000; // 30 días
+const MISS_TTL = 3 * 24 * 3600 * 1000; // 3 días si no había foto
+type Stored = Record<string, { u: string | null; t: number }>;
+function readStore(): Stored {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORE_KEY) : null;
+    return raw ? JSON.parse(raw) : {};
+  } catch { return {}; }
+}
+function saveToStore(query: string, url: string | null) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const s = readStore();
+    s[query] = { u: url, t: Date.now() };
+    localStorage.setItem(STORE_KEY, JSON.stringify(s));
+  } catch { /* lleno o bloqueado: no pasa nada */ }
+}
+function fromStore(query: string): string | null | undefined {
+  const e = readStore()[query];
+  if (!e) return undefined;
+  const ttl = e.u ? FOUND_TTL : MISS_TTL;
+  return Date.now() - e.t < ttl ? e.u : undefined;
+}
+
 const API = 'https://es.wikipedia.org/w/api.php';
 
 // Hand-picked Wikimedia Commons photos for specific places (provided by the
@@ -67,23 +109,34 @@ export async function fetchWikiImage(query: string): Promise<string | null> {
   if (override) return override;
   if (cache.has(query)) return cache.get(query)!;
   if (inflight.has(query)) return inflight.get(query)!;
+  const stored = fromStore(query);
+  if (stored !== undefined) { cache.set(query, stored); return stored; }
 
-  const p = (async () => {
-    try {
-      const res = await fetch(buildUrl(query));
-      const data = await res.json();
-      const pages = data?.query?.pages;
-      if (pages) {
-        const first: any = Object.values(pages)[0];
-        const src: string | undefined = first?.thumbnail?.source;
-        if (src) { cache.set(query, src); return src; }
+  const p = withSlot(async () => {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await fetch(buildUrl(query));
+        if (res.status === 429 || res.status >= 500) {
+          const ra = Number(res.headers.get('retry-after'));
+          await sleep(ra > 0 ? Math.min(ra, 10) * 1000 : 1500 * (attempt + 1));
+          continue;
+        }
+        const data = await res.json();
+        const pages = data?.query?.pages;
+        const first: any = pages ? Object.values(pages)[0] : null;
+        const src: string | null = first?.thumbnail?.source || null;
+        cache.set(query, src);
+        saveToStore(query, src);
+        return src;
+      } catch {
+        // sin red o respuesta rara: no lo damos por "sin foto" para siempre
+        break;
       }
-    } catch {
-      // network/parse error — fall through to null
     }
+    // Falló por límite o red: null en esta sesión, sin guardarlo en el navegador.
     cache.set(query, null);
     return null;
-  })();
+  });
 
   inflight.set(query, p);
   const out = await p;

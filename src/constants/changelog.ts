@@ -20,6 +20,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-10',
+    date: '2026-12-10',
+    title: { es: 'Mapa con nombres otra vez', en: 'Map labels are back' },
+    items: [
+      {
+        es: 'El mapa vuelve a mostrar los nombres de parques y senderos.',
+        en: 'The map shows park and trail names again.',
+      },
+    ],
+  },
+  {
     id: '2026-11-30',
     date: '2026-11-30',
     title: {

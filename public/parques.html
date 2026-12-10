@@ -876,6 +876,10 @@
           container: 'map',
           style: {
             version: 8,
+            // Solo pedir fuentes que demotiles tiene: 'Open Sans Bold' (y la
+            // combinación con 'Arial Unicode MS Bold') dejó de existir ahí y da
+            // 404, y sin letras no se dibujan los nombres de parques ni senderos.
+            // scripts/check-live-maps.mjs lo revisa todos los días.
             glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
             sources: {
               esri: {
@@ -1109,7 +1113,7 @@
       map.addLayer({ id: 'parks-cluster-count', type: 'symbol', source: 'parks',
         filter: ['has', 'point_count'],
         layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 14,
-                  'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'] },
+                  'text-font': ['Open Sans Semibold'] },
         paint: { 'text-color': '#fff' }
       });
       map.addLayer({ id: 'parks-unclustered', type: 'circle', source: 'parks',
@@ -1183,7 +1187,7 @@
       map.addLayer({ id: 'bariloche-cluster-count', type: 'symbol', source: 'bariloche-markers',
         filter: ['has', 'point_count'],
         layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 14,
-                  'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'], 'visibility': 'none' },
+                  'text-font': ['Open Sans Semibold'], 'visibility': 'none' },
         paint: { 'text-color': '#fff' }
       });
       map.addLayer({ id: 'bariloche-unclustered', type: 'circle', source: 'bariloche-markers',
@@ -1251,7 +1255,7 @@
       map.addLayer({ id: 'chalten-cluster-count', type: 'symbol', source: 'chalten-markers',
         filter: ['has', 'point_count'],
         layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 14,
-                  'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'], 'visibility': 'none' },
+                  'text-font': ['Open Sans Semibold'], 'visibility': 'none' },
         paint: { 'text-color': '#fff' }
       });
       map.addLayer({ id: 'chalten-unclustered', type: 'circle', source: 'chalten-markers',
@@ -1313,7 +1317,7 @@
       map.addLayer({ id: 'app-trails-cluster-count', type: 'symbol', source: 'app-trails-markers',
         filter: ['has', 'point_count'],
         layout: { 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 13,
-                  'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'], 'visibility': 'none' },
+                  'text-font': ['Open Sans Semibold'], 'visibility': 'none' },
         paint: { 'text-color': '#fff' }
       });
       map.addLayer({ id: 'app-trails-unclustered', type: 'circle', source: 'app-trails-markers',
@@ -1363,7 +1367,7 @@
         id: 'osm-trails-label', type: 'symbol', source: 'osm-trails',
         layout: {
           'symbol-placement': 'line', 'text-field': ['get', 'name'],
-          'text-size': 11, 'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
+          'text-size': 11, 'text-font': ['Open Sans Semibold'],
           'text-max-angle': 40, 'symbol-spacing': 280,
         },
         paint: { 'text-color': '#ffd9c7', 'text-halo-color': '#1a0f08', 'text-halo-width': 1.6 },
@@ -2558,7 +2562,7 @@ ${trkpts}
               paint: { 'line-color': '#FF6B35', 'line-width': 3, 'line-opacity': 0.92 } });
             gm.addLayer({ id: 'osm-detail-label', type: 'symbol', source: 'osm-detail',
               layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-size': 11,
-                'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'], 'text-max-angle': 40, 'symbol-spacing': 260 },
+                'text-font': ['Open Sans Semibold'], 'text-max-angle': 40, 'symbol-spacing': 260 },
               paint: { 'text-color': '#ffd9c7', 'text-halo-color': '#1a0f08', 'text-halo-width': 1.6 } });
           }
           // Green start dot + trail name for each named trail
@@ -2828,7 +2832,7 @@ ${trkpts}
         id: 'poi-cluster-count', type: 'symbol', source: 'poi-points',
         filter: ['has', 'point_count'],
         layout: { visibility: 'none', 'text-field': ['get', 'point_count_abbreviated'], 'text-size': 12,
-                  'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'] },
+                  'text-font': ['Open Sans Semibold'] },
         paint: { 'text-color': '#1c1206' },
       });
       glMap.addLayer({
