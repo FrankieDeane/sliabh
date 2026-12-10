@@ -67,7 +67,7 @@ for (const path of PAGES) {
   await page.mouse.wheel(0, 600);
   let frame = page.url().includes('parques.html') ? page.mainFrame() : null;
   // En el celular, /rutas muestra el mapa recién al tocar "Mapa".
-  if (!frame) await page.getByText(/^(Mapa|Map)$/).first().click({ timeout: 3000 }).catch(() => {});
+  if (!frame) await page.getByText(/^(Ver mapa|View map|Mapa|Map)$/).first().click({ timeout: 3000 }).catch(() => {});
   for (let i = 0; i < 30 && !frame; i++) {
     frame = page.frames().find((f) => f.url().includes('parques.html'));
     if (!frame) await page.waitForTimeout(1000);
