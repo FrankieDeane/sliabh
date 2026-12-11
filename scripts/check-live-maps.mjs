@@ -94,10 +94,35 @@ for (const path of PAGES) {
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   await page.screenshot({ path: `${OUT}/${path.slice(1)}-${profile.name}.png` });
 
+  // Compu, /mapas: al abrir un parque, el mapa 3D de la derecha tiene que
+  // mostrar los senderos (no solo terreno pelado).
+  let detailOk = true;
+  if (frame && profile.name === 'compu' && path === '/mapas') {
+    for (const park of ['Parque Nacional Nahuel Huapi', 'Parque Nacional Talampaya']) {
+      await frame.evaluate((n) => renderPanel(parks.find((x) => x.name === n)), park).catch(() => {});
+      await page.waitForTimeout(15000);
+      const d = await frame.evaluate(() => {
+        const g = window._parkGlMap;
+        if (!g) return { detailMap: false };
+        const has = (id) => !!g.getLayer(id);
+        return {
+          detailMap: true, loaded: !!g._loaded, zoom: +g.getZoom().toFixed(2),
+          sliabhLines: has('sliabh-detail-line') ? g.queryRenderedFeatures({ layers: ['sliabh-detail-line'] }).length : -1,
+          osmLines: has('osm-detail-line') ? g.queryRenderedFeatures({ layers: ['osm-detail-line'] }).length : -1,
+        };
+      }).catch((e) => ({ evalError: e.message }));
+      await page.screenshot({ path: `${OUT}/mapas-compu-${park.split(' ').pop().toLowerCase()}.png` });
+      log(`mapa 3D de ${park}: ${JSON.stringify(d)}`);
+      // Nahuel Huapi siempre tiene senderos propios (Bariloche) cerca.
+      if (park.includes('Nahuel') && !(d.loaded && d.sliabhLines > 0)) detailOk = false;
+    }
+    if (!detailOk) log('mapa 3D: abre sin senderos');
+  }
+
   const fontErr = failed.filter((f) => f.startsWith('404') && f.includes('/font/'));
   const wiki429 = failed.filter((f) => f.startsWith('429') && f.includes('wikipedia.org'));
   const ok = info.iframe && info.maplibre && info.canvas && !info.fallbackVisible && tiles.ok > 0
-    && !fontErr.length && !wiki429.length;
+    && !fontErr.length && !wiki429.length && detailOk;
   if (fontErr.length) log(`letras del mapa: ${fontErr.length} fuentes no encontradas (no se ven los nombres)`);
   if (wiki429.length) log(`fotos: Wikipedia rechazó ${wiki429.length} pedidos por exceso (429)`);
   if (!ok) failures++;

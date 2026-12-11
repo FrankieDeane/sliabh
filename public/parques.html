@@ -1647,6 +1647,9 @@
         // (see updateParkSatVisibility below), same pattern as baseLayerToggle.
         const satStyle = {
           version: 8,
+          // Needed for the trail-name labels drawn on this map (same font
+          // server as the main map). Without it MapLibre drops those layers.
+          glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
           sources: {
             satellite: {
               type: 'raster',
@@ -1713,6 +1716,10 @@
         });
         window._parkGlMap = gm;
         gm.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
+        // If the last pending tile fails (satellite/terrain server hiccup)
+        // MapLibre stops repainting and 'load' never fires, so the map stays
+        // as bare imagery with no trails or markers. Nudge it to repaint.
+        gm.on('error', () => { if (!gm._removed) gm.triggerRepaint(); });
 
         gm.on('load', () => {
           gm.resize();
@@ -1742,8 +1749,14 @@
           // Trekking trails come from real OpenStreetMap data (below), not from
           // hand-made tracks — so wrong approximations (e.g. Cerro Otto) are gone.
 
+          // Sliabh's own trails (the ones the buttons on the left say are
+          // VISIBLES) are drawn here too, and when the park has no cinematic
+          // track the camera frames them — so the 3D map never opens as bare
+          // terrain just because OpenStreetMap (Overpass) is slow or down.
+          const framedOwn = addSliabhTrailsToDetail(gm, park, !coords);
+
           // Live OSM trails for this park, drawn on the right detail map too
-          addOsmTrailsToDetail(gm, park, !coords);
+          addOsmTrailsToDetail(gm, park, !coords && !framedOwn);
 
           // Waypoint markers
           if (park.trailWaypoints) {
@@ -2538,6 +2551,103 @@ ${trkpts}
       schedule();
     }
 
+    // ── Sliabh trails on the right 3D detail map ───────────────────────────────
+    // Same data as the left map's trail buttons (Bariloche, El Chaltén, "Más
+    // senderos de Argentina"), filtered to what those buttons have visible.
+    function visibleSliabhTrails() {
+      let list = [];
+      if (trailLayerVisible) list = list.concat(barilocheTrails);
+      if (chaltenLayerVisible) list = list.concat(chaltenTrails);
+      if (appTrailsVisible) list = list.concat(appTrails);
+      return list.filter(t => t && Array.isArray(t.gpxTrack) && t.gpxTrack.length >= 2);
+    }
+
+    // Trails whose track passes inside the park's surroundings. The radius
+    // grows with the park's surface so big parks (Nahuel Huapi, Los Glaciares)
+    // reach their trailheads (Bariloche, El Chaltén) and small ones stay tight.
+    function sliabhTrailsNearPark(park, list) {
+      const ha = parseFloat(String(park.surface || '').replace(/[^0-9.]/g, '')) || 0;
+      const radiusKm = Math.max(30, Math.sqrt(ha / 100) * 0.9 + 15);
+      const kx = 111 * Math.cos(park.lat * Math.PI / 180), ky = 111;
+      return list.filter(t => t.gpxTrack.some(p =>
+        Math.hypot((p.lon - park.lng) * kx, (p.lat - park.lat) * ky) <= radiusKm));
+    }
+
+    function sliabhTrailsGeoJSON(list) {
+      return {
+        type: 'FeatureCollection',
+        features: list.map(t => ({
+          type: 'Feature',
+          properties: { name: (lang === 'en' && t.name_en) || t.name || '', color: t.color || diffColor(t.difficulty) },
+          geometry: { type: 'LineString', coordinates: t.gpxTrack.map(p => [p.lon, p.lat]) }
+        }))
+      };
+    }
+
+    function sliabhStartsGeoJSON(list) {
+      return {
+        type: 'FeatureCollection',
+        features: list.map(t => ({
+          type: 'Feature',
+          properties: { name: (lang === 'en' && t.name_en) || t.name || '', color: t.color || diffColor(t.difficulty) },
+          geometry: { type: 'Point', coordinates: [t.gpxTrack[0].lon, t.gpxTrack[0].lat] }
+        }))
+      };
+    }
+
+    // Returns true when it moved the camera to the park's trails.
+    function addSliabhTrailsToDetail(gm, park, shouldFit) {
+      const all = visibleSliabhTrails();
+      if (!gm.getSource('sliabh-detail')) {
+        gm.addSource('sliabh-detail', { type: 'geojson', data: sliabhTrailsGeoJSON(all) });
+        gm.addSource('sliabh-detail-starts', { type: 'geojson', data: sliabhStartsGeoJSON(all) });
+        gm.addLayer({ id: 'sliabh-detail-glow', type: 'line', source: 'sliabh-detail',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': ['get', 'color'], 'line-width': 9, 'line-opacity': 0.22, 'line-blur': 4 } });
+        gm.addLayer({ id: 'sliabh-detail-line', type: 'line', source: 'sliabh-detail',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': ['get', 'color'], 'line-width': 3.5, 'line-opacity': 0.95 } });
+        gm.addLayer({ id: 'sliabh-detail-start', type: 'circle', source: 'sliabh-detail-starts',
+          paint: { 'circle-radius': 5.5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+        gm.addLayer({ id: 'sliabh-detail-label', type: 'symbol', source: 'sliabh-detail-starts',
+          layout: { 'text-field': ['get', 'name'], 'text-size': 11, 'text-font': ['Open Sans Semibold'],
+            'text-offset': [0, 1.1], 'text-anchor': 'top', 'text-optional': true },
+          paint: { 'text-color': '#f0f9ff', 'text-halo-color': '#0b1220', 'text-halo-width': 1.6 } });
+        gm.on('click', 'sliabh-detail-start', e => {
+          const f = e.features && e.features[0];
+          if (!f) return;
+          const d = document.createElement('div');
+          d.innerHTML = '<strong></strong>';
+          d.firstChild.textContent = f.properties.name;
+          new maplibregl.Popup({ offset: 10, closeButton: false }).setLngLat(f.geometry.coordinates).setDOMContent(d).addTo(gm);
+        });
+        gm.on('mouseenter', 'sliabh-detail-start', () => { gm.getCanvas().style.cursor = 'pointer'; });
+        gm.on('mouseleave', 'sliabh-detail-start', () => { gm.getCanvas().style.cursor = ''; });
+      } else {
+        gm.getSource('sliabh-detail').setData(sliabhTrailsGeoJSON(all));
+        gm.getSource('sliabh-detail-starts').setData(sliabhStartsGeoJSON(all));
+      }
+      if (!shouldFit || !park) return false;
+      const near = sliabhTrailsNearPark(park, all);
+      if (!near.length) return false;
+      const lons = [], lats = [];
+      near.forEach(t => t.gpxTrack.forEach(p => { lons.push(p.lon); lats.push(p.lat); }));
+      try {
+        gm.fitBounds(
+          [[Math.min.apply(null, lons) - 0.01, Math.min.apply(null, lats) - 0.01],
+           [Math.max.apply(null, lons) + 0.01, Math.max.apply(null, lats) + 0.01]],
+          { padding: 50, pitch: 58, duration: 1400, maxZoom: 13 }
+        );
+      } catch (e) { return false; }
+      return true;
+    }
+
+    // Keep the detail map in step with the trail buttons on the left.
+    function refreshDetailTrails() {
+      const gm = window._parkGlMap;
+      if (gm && gm.getSource && gm.getSource('sliabh-detail')) addSliabhTrailsToDetail(gm, null, false);
+    }
+
     // Fetch OSM hiking trails around a park and draw them on the right detail
     // map (gm): orange lines + green start dots labelled with the trail name.
     function addOsmTrailsToDetail(gm, park, shouldFit) {
@@ -2546,7 +2656,7 @@ ${trkpts}
                  (park.lat + r).toFixed(4) + ',' + (park.lng + r).toFixed(4);
       var body = '[out:json][timeout:25];(relation["route"="hiking"](' + bbox + ');way["highway"~"path|footway"](' + bbox + '););out geom;';
       fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: body })
-        .then(function (res) { return res.json(); })
+        .then(function (res) { if (!res.ok) throw new Error('overpass ' + res.status); return res.json(); })
         .then(function (data) {
           if (!window._parkGlMap || window._parkGlMap !== gm) return; // park changed
           var gj = overpassToGeoJSON(data);
@@ -3086,6 +3196,7 @@ ${trkpts}
       toggleBtn.classList.add('active');
       if (mapLoaded) BARILOCHE_LAYERS.forEach(id => map.setLayoutProperty(id, 'visibility', 'visible'));
       updateTrailToggleLabel();
+      refreshDetailTrails();
     }
 
     function hideTrailLayer() {
@@ -3093,6 +3204,7 @@ ${trkpts}
       toggleBtn.classList.remove('active');
       if (mapLoaded) BARILOCHE_LAYERS.forEach(id => map.setLayoutProperty(id, 'visibility', 'none'));
       updateTrailToggleLabel();
+      refreshDetailTrails();
     }
 
     toggleBtn.addEventListener('click', () => {
@@ -3117,6 +3229,7 @@ ${trkpts}
       chaltenToggleBtn.classList.add('active');
       if (mapLoaded) CHALTEN_LAYERS.forEach(id => map.setLayoutProperty(id, 'visibility', 'visible'));
       updateChaltenToggleLabel();
+      refreshDetailTrails();
       if (fly !== false && mapLoaded) map.flyTo({ center: [-72.9856, -49.3333], zoom: 11, duration: 1200 });
     }
 
@@ -3125,6 +3238,7 @@ ${trkpts}
       chaltenToggleBtn.classList.remove('active');
       if (mapLoaded) CHALTEN_LAYERS.forEach(id => map.setLayoutProperty(id, 'visibility', 'none'));
       updateChaltenToggleLabel();
+      refreshDetailTrails();
     }
 
     chaltenToggleBtn.addEventListener('click', () => {
@@ -3196,6 +3310,7 @@ ${trkpts}
       if (appTrailToggleBtn) appTrailToggleBtn.classList.add('active');
       if (mapLoaded) APP_TRAIL_LAYERS.forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', 'visible'));
       updateAppTrailToggleLabel();
+      refreshDetailTrails();
     }
 
     function hideAppTrailLayer() {
@@ -3203,6 +3318,7 @@ ${trkpts}
       if (appTrailToggleBtn) appTrailToggleBtn.classList.remove('active');
       if (mapLoaded) APP_TRAIL_LAYERS.forEach(id => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', 'none'));
       updateAppTrailToggleLabel();
+      refreshDetailTrails();
     }
 
     if (appTrailToggleBtn) {
