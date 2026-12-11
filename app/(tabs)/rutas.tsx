@@ -174,7 +174,7 @@ export default function RutasScreen() {
       {/* @ts-ignore — iframe on web */}
       <iframe
         ref={iframeRef}
-        src="/parques.html?v=20261210a&ctx=rutas"
+        src="/parques.html?v=20261211a&ctx=rutas"
         style={{ width: '100%', height: '100%', border: 'none' }}
         title="Mapa 3D de senderos de Argentina"
         loading="eager"
